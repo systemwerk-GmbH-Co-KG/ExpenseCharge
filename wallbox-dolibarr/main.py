@@ -1247,8 +1247,20 @@ async def main():
     ha_ws = HomeAssistantWebsocket(token=ha_token, ws_url=ha_ws_url)
 
     try:
-        # Verbinden
-        await ha_ws.connect()
+        # Verbinden. Beim Systemstart ist der HA-Core oft noch nicht bereit
+        # (Supervisor antwortet 502): warten und wiederholen, statt abzustürzen.
+        # shortcut: feste 5 s Wartezeit, max. 10 min, danach Crash + Supervisor-Neustart.
+        for attempt in range(1, 121):
+            try:
+                await ha_ws.connect()
+                break
+            except PermissionError:
+                raise  # falsches Token wird durch Warten nicht besser
+            except Exception:
+                if attempt == 120:
+                    raise
+                _LOGGER.warning("HA-Core noch nicht bereit (Versuch %d/120) — neuer Versuch in 5 s", attempt)
+                await asyncio.sleep(5)
 
         # Prüfen ob aktive Session nach Neustart existiert (PER-01)
         await check_startup_session()
