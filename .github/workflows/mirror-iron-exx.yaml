@@ -1,0 +1,33 @@
+name: Spiegel nach iron-exx
+
+# Hält iron-exx/evcharge-dolibarr-invoice auf demselben Stand wie dieses Repo.
+# Dort installieren bestehende HA-Systeme den Add-on (Image ghcr.io/iron-exx/…).
+# Braucht das Secret IRONEXX_TOKEN (Schreibrecht + workflow auf iron-exx).
+# Ohne Secret wird der Lauf übersprungen. Wenn iron-exx abgeschaltet ist: diese Datei löschen.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Secret vorhanden?
+        id: chk
+        env:
+          T: ${{ secrets.IRONEXX_TOKEN }}
+        run: if [ -n "$T" ]; then echo "ok=1" >> "$GITHUB_OUTPUT"; else echo "::warning::IRONEXX_TOKEN fehlt, Spiegel übersprungen"; fi
+      - uses: actions/checkout@v4
+        if: steps.chk.outputs.ok == '1'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: main und Tags nach iron-exx pushen
+        if: steps.chk.outputs.ok == '1'
+        env:
+          T: ${{ secrets.IRONEXX_TOKEN }}
+        run: |
+          git push "https://x-access-token:${T}@github.com/iron-exx/evcharge-dolibarr-invoice.git" HEAD:refs/heads/main
+          git push "https://x-access-token:${T}@github.com/iron-exx/evcharge-dolibarr-invoice.git" --tags
