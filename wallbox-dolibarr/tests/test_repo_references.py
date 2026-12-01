@@ -17,12 +17,11 @@ import subprocess
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OWNER = 'systemwerk-GmbH-Co-KG'
 REPO = 'ExpenseCharge'
-# Das Image kommt aus dem öffentlichen Spiegel: die GHCR-Pakete unter
-# systemwerk-gmbh-co-kg sind privat, HA bekam beim Ziehen 401.
-IMAGE_OWNER = 'iron-exx'
+# Das Image kommt aus diesem Repo (builder.yaml). Die GHCR-Pakete unter
+# systemwerk-gmbh-co-kg müssen öffentlich sein, sonst bekommt HA beim Ziehen 401.
+IMAGE_OWNER = 'systemwerk-gmbh-co-kg'
 
-# Namen, die es nicht gibt bzw. die nicht mehr gelten. Der Spiegel
-# iron-exx/evcharge-dolibarr-invoice existiert und darf genannt werden.
+# Namen, die es nicht gibt bzw. die nicht mehr gelten.
 DEAD = ('ExpenseChrage', 'iron-exx/ExpenseCharge')
 
 
@@ -70,7 +69,7 @@ def test_addon_repository_points_at_this_repo():
         "Hinzufügen in Home Assistant"
 
 
-def test_addon_image_comes_from_the_public_mirror():
+def test_addon_image_comes_from_this_repos_namespace():
     text = open(os.path.join(ROOT, 'wallbox-dolibarr', 'config.yaml'), encoding='utf-8').read()
     m = re.search(r'^image:\s*"([^"]+)"', text, re.M)
     assert m, "config.yaml braucht ein image:-Feld"
