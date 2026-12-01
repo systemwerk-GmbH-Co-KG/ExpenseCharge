@@ -1,6 +1,6 @@
 name: "ExpenseCharge"
 description: "ExpenseCharge — Ladevorgänge. Spesen. Abgerechnet."
-version: "2.3.4"
+version: "2.3.5"
 slug: "wallbox-dolibarr"
 init: false
 

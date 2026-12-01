@@ -380,7 +380,8 @@ class SessionManager:
 
     def start_session(self, rfid_hex: str, start_energy_kwh: float,
                       wallbox_id: str = "alfen_eve",
-                      start_energy_valid: bool = True) -> Optional[int]:
+                      start_energy_valid: bool = True,
+                      start_time: Optional[str] = None) -> Optional[int]:
         """
         Startet eine neue Lade-Session (HA-03, HA-04)
 
@@ -402,7 +403,8 @@ class SessionManager:
             return None
 
         rfid_hash = hash_rfid(rfid_hex)
-        start_time = datetime.now().replace(microsecond=0).isoformat()
+        # start_time nur bei nachträglich zugeordneter Karte gesetzt (echter Ladebeginn)
+        start_time = start_time or datetime.now().replace(microsecond=0).isoformat()
         created_at = datetime.now().replace(microsecond=0).isoformat()
 
         conn = sqlite3.connect(self.db_path)
@@ -424,7 +426,8 @@ class SessionManager:
         return session_id
 
     def end_session(self, end_energy_kwh: float, min_kwh: float = 0.05,
-                    end_energy_valid: bool = True) -> Optional[Dict[str, Any]]:
+                    end_energy_valid: bool = True,
+                    end_time: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """
         Beendet die aktive Lade-Session.
 
@@ -450,7 +453,7 @@ class SessionManager:
             self._logger.warning("Keine aktive Session zum Beenden")
             return None
 
-        end_time = datetime.now().replace(microsecond=0).isoformat()
+        end_time = end_time or datetime.now().replace(microsecond=0).isoformat()
         start_valid = int(active.get('start_energy_valid', 1)) == 1
         energy_trustworthy = start_valid and end_energy_valid
         total_kwh = max(0.0, end_energy_kwh - active['start_energy_kwh'])

@@ -101,6 +101,13 @@ _latest_rfid = None  # str oder None
 # während der Event-Schleife (das würde Frames stehlen, siehe websocket).
 _latest_energy = None  # float oder None wenn (noch) kein gültiger Wert vorliegt
 
+# Ladung, die ohne bekannte Karte begann. Die Alfen-Integration meldet die Karte
+# erst aus dem Transaktions-Log, oft Minuten nach Ladebeginn oder erst nach dem
+# Abstecken. Kommt die Karte dann, bekommt sie die GANZE Ladung (ab hier).
+# dict: start_time, start_energy, end_time, end_energy, at (time.time())
+_unauth_charge = None
+_LATE_TAG_WINDOW = 3600  # shortcut: fest 1 h; konfigurierbar machen, falls Integrationen noch später melden
+
 # Aufgelöstes Wallbox-Profil (Auth-/Zustand-Modus, Sensoren, Schwellenwerte) —
 # wird einmal beim Start aus current_config berechnet (siehe wallbox_profile.py).
 profile: Optional[wallbox_profile.WallboxProfile] = None
@@ -362,7 +369,7 @@ async def _start_session_for(rfid_hex: str, source: str):
     if session_manager.get_active_session():
         return None  # bereits aktiv — kein Doppelstart
 
-    global _last_power_high_time, _last_energy_change_time
+    global _last_power_high_time, _last_energy_change_time, _unauth_charge
 
     if _latest_energy is None:
         _LOGGER.warning(
@@ -389,7 +396,54 @@ async def _start_session_for(rfid_hex: str, source: str):
         now = time.time()
         _last_power_high_time = now
         _last_energy_change_time = now
+        _unauth_charge = None
     return session_id
+
+
+def _remember_unauth_charge():
+    """Ladebeginn ohne bekannte Karte festhalten (siehe _unauth_charge)."""
+    global _unauth_charge
+    if _unauth_charge is None or _unauth_charge.get('end_time'):
+        _unauth_charge = {
+            'start_time': datetime.now().replace(microsecond=0).isoformat(),
+            'start_energy': _latest_energy, 'end_time': None, 'end_energy': None,
+            'at': time.time()}
+
+
+def _note_unauth_charge_end():
+    """Fahrzeug abgesteckt, ohne dass eine Karte kam: Ende festhalten."""
+    if _unauth_charge is not None and not _unauth_charge.get('end_time'):
+        _unauth_charge['end_time'] = datetime.now().replace(microsecond=0).isoformat()
+        _unauth_charge['end_energy'] = _latest_energy
+        _unauth_charge['at'] = time.time()
+
+
+async def _claim_unauth_charge(rfid_hex: str) -> bool:
+    """Verspätet gemeldete, freigegebene Karte: die zuvor ohne Karte begonnene
+    Ladung ihr zuordnen — mit dem echten Beginn und, falls schon abgesteckt,
+    gleich abgeschlossen. True, wenn eine Ladung zugeordnet wurde."""
+    global _unauth_charge, _last_power_high_time, _last_energy_change_time
+    u = _unauth_charge
+    if u is None or time.time() - u['at'] > _LATE_TAG_WINDOW \
+            or session_manager.get_active_session():
+        return False
+    _unauth_charge = None
+    session_id = session_manager.start_session(
+        rfid_hex, u['start_energy'] if u['start_energy'] is not None else 0.0,
+        wallbox_id=current_config.get('wallbox_id', 'wallbox'),
+        start_energy_valid=u['start_energy'] is not None, start_time=u['start_time'])
+    if not session_id:
+        return False
+    _LOGGER.info("Karte kam verspätet — Ladung ab %s nachträglich zugeordnet: Session #%s",
+                 u['start_time'], session_id)
+    if u['end_time']:
+        session_manager.end_session(
+            u['end_energy'] if u['end_energy'] is not None else 0.0,
+            min_kwh=float(current_config.get('min_session_kwh', 0.05)),
+            end_energy_valid=u['end_energy'] is not None, end_time=u['end_time'])
+    else:
+        _last_power_high_time = _last_energy_change_time = time.time()
+    return True
 
 
 async def _end_active_session(reason: str):
@@ -444,7 +498,10 @@ async def _try_start_from_signal(source: str):
         _pending_auth = None
     else:
         _LOGGER.warning("Charging-Signal (%s) aber KEINE Autorisierung bekannt "
-                        "(weder Event noch persistiert). Session wird NICHT erfasst.", source)
+                        "(weder Event noch persistiert). Beginn wird gemerkt — kommt die "
+                        "Karte innerhalb von %d min nach, wird die Ladung ihr zugeordnet.",
+                        source, _LATE_TAG_WINDOW // 60)
+        _remember_unauth_charge()
 
 
 async def sensor_callback(entity_id: str, state: Dict[str, Any]):
@@ -465,6 +522,7 @@ async def sensor_callback(entity_id: str, state: Dict[str, Any]):
     """
     global session_manager, current_config, ha_ws, api_state
     global _latest_energy, _latest_rfid, _last_power_high_time, _last_energy_change_time, _pending_auth
+    global _unauth_charge
 
     sensor_rfid   = profile.sensor_rfid
     sensor_energy = profile.sensor_energy
@@ -581,6 +639,8 @@ async def sensor_callback(entity_id: str, state: Dict[str, Any]):
         if not session_manager.is_rfid_authorized(sv, whitelist):
             _LOGGER.warning("Nicht autorisierte RFID: %s... (Whitelist-Eintrag fehlt)",
                             hash_rfid(sv)[:16])
+            # Die ohne Karte begonnene Ladung gehört dieser Karte — nie später einer anderen zuordnen
+            _unauth_charge = None
             return
 
         # tag_toggle: zweiter autorisierter Tap beendet die laufende Session
@@ -599,6 +659,13 @@ async def sensor_callback(entity_id: str, state: Dict[str, Any]):
         _pending_auth = {'rfid_hex': sv, 'time': time.time()}
         session_manager.set_pending_auth(sv)
 
+        # Karte kam erst nach Ladebeginn → ganze Ladung nachträglich zuordnen
+        if await _claim_unauth_charge(sv):
+            _pending_auth = None
+            if not session_manager.get_active_session():
+                session_manager.clear_pending_auth()  # schon abgesteckt: Auth verbraucht
+            return
+
         # Session sofort starten (klassischer Fall: Karte → sofort Laden)
         await _start_session_for(sv, 'rfid_event')
         return
@@ -613,6 +680,8 @@ async def sensor_callback(entity_id: str, state: Dict[str, Any]):
         if category == 'end':
             if active:
                 await _end_active_session(f'state={state_value}')
+            else:
+                _note_unauth_charge_end()
             _pending_auth = None
             session_manager.clear_pending_auth()
             return

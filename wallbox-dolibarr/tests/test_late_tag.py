@@ -1,0 +1,94 @@
+"""Verspätet gemeldete Karte (HA-Pfad, Alfen).
+
+Die Alfen-Integration meldet die Karte erst aus dem Transaktions-Log — oft
+Minuten nach Ladebeginn oder erst nach dem Abstecken. Vorher ging die Ladung
+verloren ("Session wird NICHT erfasst"). Jetzt merkt sich das Addon den Beginn
+und ordnet die ganze Ladung der Karte zu, sobald sie kommt.
+"""
+import os
+import sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+def _setup(main, tmp_path, monkeypatch):
+    from session_manager import SessionManager
+    main.session_manager = SessionManager(db_path=str(tmp_path / "s.db"))
+    main.current_config = {"rfid_whitelist": ["EFCD083E"], "wallbox_id": "alfen_eve"}
+    main.api_state = {"client": None, "current_energy": None, "wallbox_state": None,
+                      "last_update": None}
+    main.profile = main.wallbox_profile.resolve_profile({"wallbox_profile": "alfen_eve"})
+    main._latest_rfid = None
+    main._pending_auth = None
+    main._unauth_charge = None
+    main._tag_releaser = None
+    monkeypatch.setattr(main.session_manager, "debounce_rfid", lambda tag: True)
+    return main.profile
+
+
+async def _energy(main, p, kwh):
+    await main.sensor_callback(p.sensor_energy, {"state": str(kwh)})
+
+
+async def test_card_arriving_during_charging_gets_the_whole_charge(tmp_path, monkeypatch):
+    import main
+    p = _setup(main, tmp_path, monkeypatch)
+    await _energy(main, p, 100.0)
+    await main.sensor_callback(p.sensor_state, {"state": "Charging Power On"})
+    assert main.session_manager.get_active_session() is None, "ohne Karte noch keine Session"
+
+    await _energy(main, p, 103.0)
+    await main.sensor_callback(p.sensor_rfid, {"state": "EFCD083E"})  # Karte kommt spät
+    s = main.session_manager.get_active_session()
+    assert s is not None and s["start_energy_kwh"] == 100.0, s
+
+    await _energy(main, p, 110.0)
+    await main.sensor_callback(p.sensor_state, {"state": "Available"})
+    import sqlite3
+    row = sqlite3.connect(main.session_manager.db_path).execute(
+        "select status,total_kwh from sessions").fetchone()
+    assert row == ("completed", 10.0), row
+
+
+async def test_card_arriving_after_unplug_creates_a_completed_session(tmp_path, monkeypatch):
+    import main, sqlite3
+    p = _setup(main, tmp_path, monkeypatch)
+    await _energy(main, p, 200.0)
+    await main.sensor_callback(p.sensor_state, {"state": "Charging Power On"})
+    await _energy(main, p, 215.5)
+    await main.sensor_callback(p.sensor_state, {"state": "Available"})
+    await _energy(main, p, 215.5)
+    await main.sensor_callback(p.sensor_rfid, {"state": "EFCD083E"})  # erst jetzt aus dem Log
+
+    rows = sqlite3.connect(main.session_manager.db_path).execute(
+        "select status,start_energy_kwh,end_energy_kwh,total_kwh from sessions").fetchall()
+    assert rows == [("completed", 200.0, 215.5, 15.5)], rows
+    assert main.session_manager.get_active_session() is None
+
+
+async def test_unknown_card_does_not_claim_the_charge(tmp_path, monkeypatch):
+    import main, sqlite3
+    p = _setup(main, tmp_path, monkeypatch)
+    await _energy(main, p, 300.0)
+    await main.sensor_callback(p.sensor_state, {"state": "Charging Power On"})
+    await main.sensor_callback(p.sensor_rfid, {"state": "DEADBEEF"})
+    assert sqlite3.connect(main.session_manager.db_path).execute(
+        "select count(*) from sessions").fetchone()[0] == 0
+    assert main._unauth_charge is None, "Ladung gehört der unbekannten Karte"
+    await main.sensor_callback(p.sensor_rfid, {"state": "EFCD083E"})
+    rows = sqlite3.connect(main.session_manager.db_path).execute(
+        "select start_energy_kwh from sessions").fetchall()
+    assert rows == [(300.0,)], "freigegebene Karte startet eigene Session, erbt aber keine fremde Ladung"
+
+
+async def test_stale_unauthorized_charge_expires(tmp_path, monkeypatch):
+    import main, sqlite3
+    p = _setup(main, tmp_path, monkeypatch)
+    await _energy(main, p, 400.0)
+    await main.sensor_callback(p.sensor_state, {"state": "Charging Power On"})
+    await main.sensor_callback(p.sensor_state, {"state": "Available"})
+    main._unauth_charge["at"] -= main._LATE_TAG_WINDOW + 1
+    await main.sensor_callback(p.sensor_rfid, {"state": "EFCD083E"})
+    # zu alt → nicht zugeordnet; die Karte startet stattdessen ganz normal eine neue Session
+    rows = sqlite3.connect(main.session_manager.db_path).execute(
+        "select start_energy_kwh,status from sessions").fetchall()
+    assert rows == [(400.0, "active")], rows
