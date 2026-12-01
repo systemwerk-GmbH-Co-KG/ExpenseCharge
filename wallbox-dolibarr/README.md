@@ -449,13 +449,12 @@ oder in einem Debian-LXC. Beide Wege bleiben verfügbar: **als HA-Addon** wie bi
 
 | Repository | Rolle |
 |---|---|
-| **`systemwerk-GmbH-Co-KG/ExpenseCharge`** | **Quelle für Deployments** — hier wird entwickelt |
-| `iron-exx/evcharge-dolibarr-invoice` | Spiegel, gleicher Stand (`main` und `feat/ocpp-central-system`) |
+| **`systemwerk-GmbH-Co-KG/ExpenseCharge`** | **einzige Quelle** — Entwicklung, Deployments, Addon-Image `ghcr.io/systemwerk-gmbh-co-kg/{arch}-addon-expensecharge` |
 
-Geklont wird `main` — in beiden Repositories derselbe Stand.
+Der frühere Spiegel `iron-exx/evcharge-dolibarr-invoice` wird nicht mehr gepflegt.
 
-Beide Repositories sind **öffentlich**: `git clone` und `git pull` über HTTPS brauchen
-weder Token noch Deploy Key.
+Geklont wird `main`. Das Repository ist **öffentlich**: `git clone` und `git pull` über
+HTTPS brauchen weder Token noch Deploy Key.
 
 ### Was sich gegenüber dem Addon-Betrieb unterscheidet
 
