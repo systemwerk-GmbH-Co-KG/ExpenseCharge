@@ -618,8 +618,8 @@ async def sensor_callback(entity_id: str, state: Dict[str, Any]):
         # den Tag nach ~2 s selbst auf "No Tag" zurück) ist das der NORMALE
         # Ruhezustand — KEIN "Karte abgezogen". Session-Ende läuft daher
         # (außer bei auth_mode='tag_toggle') über die Zustand-Erkennung, nicht
-        # über "No Tag". _latest_rfid bleibt bewusst erhalten, damit ein etwas
-        # später startender Ladevorgang noch dem letzten Tag zugeordnet wird.
+        # über "No Tag". _latest_rfid bleibt bis zum Abstecken erhalten, damit ein etwas
+        # später startender Ladevorgang noch diesem Tag zugeordnet wird.
         if sv_low in _RFID_NONE_VALUES:
             return
 
@@ -688,6 +688,7 @@ async def sensor_callback(entity_id: str, state: Dict[str, Any]):
             else:
                 _note_unauth_charge_end()
             _pending_auth = None
+            _latest_rfid = None  # Karte gilt nur für diese Ladung, nicht für die nächste
             session_manager.clear_pending_auth()
             return
 

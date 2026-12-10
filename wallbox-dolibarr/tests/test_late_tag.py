@@ -109,3 +109,17 @@ async def test_other_card_arriving_during_charge_rebooks_the_session(tmp_path, m
     rows = sqlite3.connect(main.session_manager.db_path).execute(
         "select rfid_hash,status,total_kwh from sessions").fetchall()
     assert rows == [(hash_rfid("6C62083E"), "completed", 40.0)], rows
+
+
+async def test_card_does_not_carry_over_to_next_charge(tmp_path, monkeypatch):
+    """Nach dem Abstecken darf die alte Karte die nächste Ladung nicht mehr starten."""
+    import main
+    p = _setup(main, tmp_path, monkeypatch)
+    await _energy(main, p, 100.0)
+    await main.sensor_callback(p.sensor_rfid, {"state": "EFCD083E"})
+    await main.sensor_callback(p.sensor_state, {"state": "Charging Power On"})
+    await _energy(main, p, 110.0)
+    await main.sensor_callback(p.sensor_state, {"state": "Available"})
+    assert main.session_manager.get_active_session() is None
+    await main.sensor_callback(p.sensor_state, {"state": "Charging Power On"})  # nächstes Auto, keine Karte
+    assert main.session_manager.get_active_session() is None, "alte Karte darf nicht wiederverwendet werden"
