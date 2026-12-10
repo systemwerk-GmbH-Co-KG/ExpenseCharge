@@ -92,3 +92,20 @@ async def test_stale_unauthorized_charge_expires(tmp_path, monkeypatch):
     rows = sqlite3.connect(main.session_manager.db_path).execute(
         "select start_energy_kwh,status from sessions").fetchall()
     assert rows == [(400.0, "active")], rows
+
+
+async def test_other_card_arriving_during_charge_rebooks_the_session(tmp_path, monkeypatch):
+    """Start mit veraltetem anliegendem Tag (Passat), echte Karte (Audi) kommt später."""
+    import main, sqlite3
+    from utils.hash import hash_rfid
+    p = _setup(main, tmp_path, monkeypatch)
+    main.current_config["rfid_whitelist"] = ["EFCD083E", "6C62083E"]
+    await _energy(main, p, 100.0)
+    await main.sensor_callback(p.sensor_rfid, {"state": "EFCD083E"})  # alter Tag
+    await main.sensor_callback(p.sensor_state, {"state": "Charging Power On"})
+    await main.sensor_callback(p.sensor_rfid, {"state": "6C62083E"})  # echte Karte, später
+    await _energy(main, p, 140.0)
+    await main.sensor_callback(p.sensor_state, {"state": "Available"})
+    rows = sqlite3.connect(main.session_manager.db_path).execute(
+        "select rfid_hash,status,total_kwh from sessions").fetchall()
+    assert rows == [(hash_rfid("6C62083E"), "completed", 40.0)], rows

@@ -666,6 +666,11 @@ async def sensor_callback(entity_id: str, state: Dict[str, Any]):
                 session_manager.clear_pending_auth()  # schon abgesteckt: Auth verbraucht
             return
 
+        # Läuft schon eine Session (mit veraltetem anliegendem Tag gestartet), gehört sie der neuen Karte
+        if session_manager.reassign_active_session(sv):
+            _pending_auth = None
+            return
+
         # Session sofort starten (klassischer Fall: Karte → sofort Laden)
         await _start_session_for(sv, 'rfid_event')
         return

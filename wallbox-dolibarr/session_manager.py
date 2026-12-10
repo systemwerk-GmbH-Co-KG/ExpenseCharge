@@ -283,6 +283,22 @@ class SessionManager:
         self._logger.warning("RFID NICHT autorisiert: %s...", rfid_hash[:16])
         return False
 
+    def reassign_active_session(self, rfid_hex: str) -> bool:
+        """Aktive Session einer später erkannten, anderen Karte zuordnen.
+        Beim Start kann nur ein veralteter 'anliegender Tag' vorliegen (Alfen meldet
+        die echte Karte erst Minuten später) — die Ladung gehört der neuen Karte."""
+        active = self.get_active_session()
+        new_hash = hash_rfid(rfid_hex)
+        if not active or active['rfid_hash'] == new_hash:
+            return False
+        conn = sqlite3.connect(self.db_path)
+        conn.execute("UPDATE sessions SET rfid_hash = ? WHERE id = ?", (new_hash, active['id']))
+        conn.commit()
+        conn.close()
+        self._logger.info("Session %s: andere Karte erkannt (%s... statt %s...) — umgebucht",
+                          active['id'], new_hash[:16], active['rfid_hash'][:16])
+        return True
+
     def get_active_session(self) -> Optional[Dict[str, Any]]:
         """
         Holt die aktuell aktive Session (für Neustart-Recovery, PER-01)
