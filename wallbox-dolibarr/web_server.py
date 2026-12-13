@@ -944,7 +944,7 @@ setInterval(function(){{fetch("tags.json").then(function(r){{return r.json();}})
                 'laden, wenn sie in der Konfigurations-Whitelist steht.\')">Entfernen</button>'
                 '</form>'
                 f'<div style="color:var(--dim);font-size:11px;width:100%" title="Kennung (Hash) {prefix}…">'
-                f'{t["seen_count"]}× benutzt · zuletzt {html.escape(_de_datetime(t["last_seen"]))} · '
+                f'Kennung <code>{prefix[:8]}</code> · {t["seen_count"]}× benutzt · zuletzt {html.escape(_de_datetime(t["last_seen"]))} · '
                 f'{html.escape(t["mode_hint"])}</div>'
                 '</div>')
         tags_html = ''.join(rows)

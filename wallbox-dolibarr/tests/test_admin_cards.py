@@ -113,3 +113,10 @@ async def test_guided_learn_mode(env):
     assert 'Bereits eingetragen als „Max Müller“' in page
     r = await _post(env['client'], '/tags', '/tags', {'tag': '04A1B2C3', 'label': 'Max Müller', 'mode': 'private'})
     assert r.status == 302 and env['sm'].get_tag('04A1B2C3')['mode'] == 'private'
+
+
+def test_card_list_shows_short_fingerprint():
+    """Die Kartenliste zeigt die ersten 8 Zeichen der Kennung, damit man Karten zuordnen kann."""
+    import web_server
+    src = open(web_server.__file__, encoding="utf-8").read()
+    assert "Kennung <code>{prefix[:8]}</code>" in src
