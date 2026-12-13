@@ -639,8 +639,19 @@ async def sensor_callback(entity_id: str, state: Dict[str, Any]):
         if not session_manager.is_rfid_authorized(sv, whitelist):
             _LOGGER.warning("Nicht autorisierte RFID: %s... (Whitelist-Eintrag fehlt)",
                             hash_rfid(sv)[:16])
-            # Die ohne Karte begonnene Ladung gehört dieser Karte — nie später einer anderen zuordnen
-            _unauth_charge = None
+            # Die ohne Karte begonnene Ladung gehört dieser Karte — nie später einer anderen zuordnen.
+            # Ist sie neu (unknown), bekommt sie die Ladung, aber nur zum Festhalten:
+            # übertragen wird erst, wenn sie als geschäftlich eingeordnet ist.
+            # Neue Karte immer als 'unknown' in die Tag-Verwaltung (nur Hash), auch ohne Lernmodus
+            try:
+                tag = session_manager.note_tag_seen(sv)
+            except Exception as exc:
+                _LOGGER.warning("Tag konnte nicht vermerkt werden: %s", exc)
+                tag = None
+            if tag is not None and tag['mode'] == 'unknown':
+                await _claim_unauth_charge(sv)
+            else:
+                _unauth_charge = None
             return
 
         # tag_toggle: zweiter autorisierter Tap beendet die laufende Session

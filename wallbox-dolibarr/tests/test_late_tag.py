@@ -65,19 +65,32 @@ async def test_card_arriving_after_unplug_creates_a_completed_session(tmp_path, 
     assert main.session_manager.get_active_session() is None
 
 
-async def test_unknown_card_does_not_claim_the_charge(tmp_path, monkeypatch):
+async def test_unknown_card_holds_the_charge_until_classified(tmp_path, monkeypatch):
+    """Neue Karte: Ladung wird festgehalten (nicht verloren), aber erst nach Einordnung übertragen."""
     import main, sqlite3
+    from utils.hash import hash_rfid
     p = _setup(main, tmp_path, monkeypatch)
     await _energy(main, p, 300.0)
     await main.sensor_callback(p.sensor_state, {"state": "Charging Power On"})
-    await main.sensor_callback(p.sensor_rfid, {"state": "DEADBEEF"})
-    assert sqlite3.connect(main.session_manager.db_path).execute(
-        "select count(*) from sessions").fetchone()[0] == 0
-    assert main._unauth_charge is None, "Ladung gehört der unbekannten Karte"
-    await main.sensor_callback(p.sensor_rfid, {"state": "EFCD083E"})
-    rows = sqlite3.connect(main.session_manager.db_path).execute(
-        "select start_energy_kwh from sessions").fetchall()
-    assert rows == [(300.0,)], "freigegebene Karte startet eigene Session, erbt aber keine fremde Ladung"
+    await main.sensor_callback(p.sensor_rfid, {"state": "DEADBEEF"})  # neu, ohne Lernmodus
+    sm = main.session_manager
+    assert sm.get_tag("DEADBEEF")["mode"] == "unknown", "neue Karte muss in der Tag-Verwaltung erscheinen"
+    await _energy(main, p, 310.0)
+    await main.sensor_callback(p.sensor_state, {"state": "Available"})
+    row = sqlite3.connect(sm.db_path).execute(
+        "select rfid_hash,status,total_kwh,transmitted_at from sessions").fetchall()
+    assert row == [(hash_rfid("DEADBEEF"), "completed", 10.0, None)], row
+
+    class Api:
+        sent = []
+        def transmit_session(self, d):
+            self.sent.append(d); return True, None
+    api = Api()
+    sm.transmit_completed_sessions(api)
+    assert api.sent == [], "unbekannte Karte: nichts senden"
+    sm.update_tag_by_hash(hash_rfid("DEADBEEF"), "Test", "business")
+    sm.transmit_completed_sessions(api)
+    assert len(api.sent) == 1 and api.sent[0]["kwh"] == 10.0
 
 
 async def test_stale_unauthorized_charge_expires(tmp_path, monkeypatch):

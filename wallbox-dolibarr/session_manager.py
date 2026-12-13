@@ -677,6 +677,10 @@ class SessionManager:
                 self._logger.info("Session %s ist privat — bleibt lokal, keine Übertragung",
                                   session_id)
                 continue
+            # Neue, noch nicht eingeordnete Karte: Ladung festhalten, nicht senden
+            if tag is not None and tag['mode'] == TAG_MODE_UNKNOWN:
+                self._logger.debug("Session %s wartet auf Einordnung der Karte", session_id)
+                continue
             session_data = {
                 "wallbox_id": row[2],
                 "start_time": format_iso8601(row[3]),
